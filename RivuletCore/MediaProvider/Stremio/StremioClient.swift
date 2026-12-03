@@ -56,18 +56,16 @@ nonisolated enum StremioClient {
         try await link("create", query: [URLQueryItem(name: "type", value: "Create")])
     }
 
-    /// The auth key once the code has been approved; nil while it is still waiting (whatever
-    /// shape the waiting answer takes). Only an expired or unknown code ends the wait.
+    /// The auth key once the code has been approved; nil while it is still waiting, whatever
+    /// shape the waiting answer takes (a not-yet-approved code can answer with an error). Only
+    /// an answer that says the code expired ends the wait; otherwise the caller's deadline does.
     static func readLinkCode(_ code: String) async throws -> String? {
         do {
             let key: StremioLinkAuthKey = try await link(
                 "read", query: [URLQueryItem(name: "type", value: "Read"), URLQueryItem(name: "code", value: code)])
             return key.authKey.isEmpty ? nil : key.authKey
         } catch StremioError.api(let message) {
-            let lower = message.lowercased()
-            if lower.contains("expired") || lower.contains("not found") || lower.contains("invalid") {
-                throw StremioError.linkExpired
-            }
+            if message.lowercased().contains("expired") { throw StremioError.linkExpired }
             return nil
         } catch is CancellationError {
             throw CancellationError()

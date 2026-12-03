@@ -86,16 +86,21 @@ enum StremioSession {
         if let key { Task { await StremioClient.logout(authKey: key) } }
     }
 
-    /// Reloads the addons from the account (installed or removed in Stremio).
-    static func refreshAddons() async {
+    /// Fetches the addons from the account again (installed, removed or reconfigured in
+    /// Stremio) and reloads Home. Returns how many there are.
+    static func refreshAddons() async throws -> Int {
         guard let account,
-              let provider = MediaProviderRegistry.shared.provider(for: account.providerID) as? StremioProvider else { return }
-        await provider.reloadAddons()
+              let provider = MediaProviderRegistry.shared.provider(for: account.providerID) as? StremioProvider
+        else { throw MediaProviderError.unauthorized }
+        let addons = try await provider.refreshAddons()
         onChanged?()
+        return addons.count
     }
 
     static func failureMessage(for error: Error) -> String {
         switch error {
+        case MediaProviderError.unauthorized where account != nil:
+            return String(localized: "Stremio no longer accepts this sign-in. Choose Sign Out, then sign in again.")
         case MediaProviderError.unauthorized:
             return String(localized: "Stremio didn't accept that email and password.")
         case StremioError.api(let message):

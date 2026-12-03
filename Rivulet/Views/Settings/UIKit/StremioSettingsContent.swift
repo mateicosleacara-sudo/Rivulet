@@ -16,21 +16,36 @@ import UIKit
 
 extension SettingsContent {
 
+    /// Refresh Addons is running.
+    @MainActor private static var stremioRefreshing = false
+
     static var stremio: [SettingsRowItem] {
         if let account = StremioSession.account {
             return [
                 SettingsRowItem(id: "stremioAccountInfo", title: "Account",
                                 kind: .info(value: { account.email ?? "Stremio" })),
-                SettingsRowItem(id: "stremioRefresh", title: "Refresh Addons",
+                SettingsRowItem(id: "stremioRefresh",
+                                title: stremioRefreshing ? "Refreshing Addons…" : "Refresh Addons",
                                 kind: .action(destructive: false, handler: { vc in
+                    guard !stremioRefreshing else { return }
                     let page = vc as? SettingsPageViewController
-                    Task { @MainActor [weak page] in
-                        await StremioSession.refreshAddons()
-                        for await loading in ServerDataStore.shared.$isLoading.values where !loading { break }
-                        page?.reloadRows()
-                    }
+                    stremioRefreshing = true
                     page?.reloadRows()
-                }), isBusy: { ServerDataStore.shared.isLoading }),
+                    Task { @MainActor [weak page] in
+                        let title: String
+                        let message: String
+                        do {
+                            let count = try await StremioSession.refreshAddons()
+                            title = String(localized: "Addons Refreshed")
+                            message = String(localized: "Loaded \(count) addons from your Stremio account.")
+                        } catch {
+                            title = String(localized: "Couldn't Refresh Addons")
+                            message = StremioSession.failureMessage(for: error)
+                        }
+                        stremioRefreshing = false
+                        fail(nil, page: page, title: title, message: message)
+                    }
+                }), isBusy: { stremioRefreshing }),
                 SettingsRowItem(id: "stremioSignOut", title: "Sign Out",
                                 kind: .action(destructive: true, handler: { vc in
                     Task { @MainActor in

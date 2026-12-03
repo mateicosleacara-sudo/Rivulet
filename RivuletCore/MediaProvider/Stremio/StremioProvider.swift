@@ -76,8 +76,14 @@ final class StremioProvider: MediaProvider, @unchecked Sendable {
         self.addonStore = StremioAddonStore(authKey: authKey)
     }
 
-    /// Settings > Servers > Stremio > Refresh: addons changed in Stremio.
-    func reloadAddons() async { await addonStore.reload() }
+    /// Settings > Servers > Stremio > Refresh: fetches the addons from the account now and
+    /// forgets every list made with the old ones. On failure the old addons stay in use.
+    func refreshAddons() async throws -> [StremioAddon] {
+        let fresh = try await addonStore.refresh()
+        await streamCache.removeAll()
+        await hubCache.removeAll()
+        return fresh
+    }
     func addons() async throws -> [StremioAddon] { try await addonStore.addons() }
 
     // MARK: - Libraries and Home rows
@@ -711,7 +717,7 @@ final class StremioProvider: MediaProvider, @unchecked Sendable {
     func removeFromWatchlist(_ ref: MediaItemRef) async throws {}
 }
 
-/// The addon collection, fetched once and kept for the session.
+/// The addon collection, fetched once and kept for the session (Refresh Addons fetches it again).
 actor StremioAddonStore {
     private let authKey: String
     private var cached: [StremioAddon]?
@@ -731,9 +737,12 @@ actor StremioAddonStore {
         return addons
     }
 
-    func reload() {
-        cached = nil
+    /// A fresh fetch, kept only when it succeeds.
+    func refresh() async throws -> [StremioAddon] {
+        let addons = try await StremioClient.addonCollection(authKey: authKey)
+        cached = addons
         loading = nil
+        return addons
     }
 }
 
@@ -751,6 +760,10 @@ actor StremioCache<Value: Sendable> {
         if let entry = entries[key], Date().timeIntervalSince(entry.at) < lifetime { return .some(entry.value) }
         if let task = inFlight[key] { return .some(await task.value) }
         return nil
+    }
+
+    func removeAll() {
+        entries.removeAll()
     }
 
     func store(_ value: Value, for key: String) {
